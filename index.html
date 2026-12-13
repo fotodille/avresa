@@ -42,9 +42,10 @@ h2{font-size:15px;color:var(--dim);font-weight:600;margin:18px 0 6px}
 <body>
 <main>
   <h1>Bästa avresetid</h1>
+  <div class="settings"><label>Rutt <select id="routeSel"></select></label></div>
   <div class="route">
-    <button id="dirA" class="on">Vällingby → Lidköping</button>
-    <button id="dirB">Lidköping → Vällingby</button>
+    <button id="dirA" class="on"></button>
+    <button id="dirB"></button>
   </div>
   <div class="settings">
     <label>Sover från <select id="sleepFrom"></select></label>
@@ -58,20 +59,35 @@ h2{font-size:15px;color:var(--dim);font-weight:600;margin:18px 0 6px}
 
 <script>
 {
-/* ===== Inställningar: rutten som punkter med ungefärlig körtid (minuter) från Vällingby ===== */
-const ROUTE = [
-  {name:"Vällingby", lat:59.363, lon:17.872, min:0},
-  {name:"Enköping",  lat:59.636, lon:17.077, min:40},
-  {name:"Västerås",  lat:59.611, lon:16.545, min:65},
-  {name:"Köping",    lat:59.514, lon:15.996, min:90},
-  {name:"Arboga",    lat:59.394, lon:15.839, min:100},
-  {name:"Örebro",    lat:59.274, lon:15.207, min:120},
-  {name:"Hova",      lat:58.856, lon:14.213, min:165},
-  {name:"Mariestad", lat:58.709, lon:13.823, min:185},
-  {name:"Götene",    lat:58.528, lon:13.494, min:200},
-  {name:"Lidköping", lat:58.505, lon:13.157, min:215}
-];
-const TOTAL = ROUTE[ROUTE.length-1].min;
+/* ===== Rutterna: punkter med ungefärlig körtid (minuter) från startpunkten =====
+   Ny rutt = nytt block här. Första punkten är start, sista är mål. */
+const ROUTES = {
+  lidkoping: [   // E18/E20
+    {name:"Vällingby", lat:59.363, lon:17.872, min:0},
+    {name:"Enköping",  lat:59.636, lon:17.077, min:40},
+    {name:"Västerås",  lat:59.611, lon:16.545, min:65},
+    {name:"Köping",    lat:59.514, lon:15.996, min:90},
+    {name:"Arboga",    lat:59.394, lon:15.839, min:100},
+    {name:"Örebro",    lat:59.274, lon:15.207, min:120},
+    {name:"Hova",      lat:58.856, lon:14.213, min:165},
+    {name:"Mariestad", lat:58.709, lon:13.823, min:185},
+    {name:"Götene",    lat:58.528, lon:13.494, min:200},
+    {name:"Lidköping", lat:58.505, lon:13.157, min:215}
+  ],
+  sundsvall: [   // E4
+    {name:"Vällingby",  lat:59.363, lon:17.872, min:0},
+    {name:"Märsta",     lat:59.620, lon:17.860, min:25},
+    {name:"Uppsala",    lat:59.860, lon:17.640, min:45},
+    {name:"Tierp",      lat:60.340, lon:17.510, min:80},
+    {name:"Gävle",      lat:60.675, lon:17.140, min:105},
+    {name:"Söderhamn",  lat:61.300, lon:17.060, min:150},
+    {name:"Hudiksvall", lat:61.730, lon:17.100, min:185},
+    {name:"Gnarp",      lat:62.050, lon:17.260, min:215},
+    {name:"Sundsvall",  lat:62.390, lon:17.310, min:250}
+  ]
+};
+let ROUTE = ROUTES.lidkoping, TOTAL = 0;
+const cache = {};   // hämtade prognoser per rutt
 const HOURS_AHEAD = 48, STEP_MIN = 30;
 const API = (lat,lon)=>`https://opendata-download-metfcst.smhi.se/api/category/snow1g/version/1/geotype/point/lon/${lon}/lat/${lat}/data.json`;
 
@@ -86,7 +102,7 @@ const store = {
   get(k,def){try{const v=localStorage.getItem("avresa_"+k);return v===null?def:JSON.parse(v)}catch(e){return def}},
   set(k,v){try{localStorage.setItem("avresa_"+k,JSON.stringify(v))}catch(e){}}
 };
-let state = {dir:store.get("dir","A"), sleepFrom:store.get("sleepFrom",23), sleepTo:store.get("sleepTo",7), showSleep:store.get("showSleep",false)};
+let state = {route:store.get("route","lidkoping"), dir:store.get("dir","A"), sleepFrom:store.get("sleepFrom",23), sleepTo:store.get("sleepTo",7), showSleep:store.get("showSleep",false)};
 let forecasts = null;   // en prognoslista per ruttpunkt
 
 /* ===== Solens höjd över horisonten (grader), för mörker och rimfrost ===== */
@@ -196,14 +212,19 @@ function render(){
 
 /* ===== Hämta SMHI-prognoser för alla ruttpunkter samtidigt ===== */
 async function load(){
+  const key = state.route;
+  if(cache[key]){forecasts = cache[key]; render(); return}
+  forecasts = null;
+  $("summary").innerHTML = "";
+  $("list").innerHTML = `<p class="msg">Hämtar prognoser från SMHI …</p>`;
   try{
-    forecasts = await Promise.all(ROUTE.map(async p => {
+    cache[key] = await Promise.all(ROUTE.map(async p => {
       const res = await fetch(API(p.lat, p.lon));
       if(!res.ok) throw new Error("SMHI svarade " + res.status);
       const j = await res.json();
       return j.timeSeries.map(s => ({t: Date.parse(s.time ?? s.validTime), d: s.data}));
     }));
-    render();
+    if(state.route === key){forecasts = cache[key]; render()}
   }catch(e){
     $("list").innerHTML = `<p class="msg">Kunde inte hämta prognoser: ${String(e.message).replace(/</g,"&lt;")}</p>`;
   }
@@ -220,8 +241,21 @@ $("showSleep").onchange = e => {state.showSleep = e.target.checked; store.set("s
 const setDir = d => {state.dir = d; store.set("dir", d); $("dirA").classList.toggle("on", d==="A"); $("dirB").classList.toggle("on", d==="B"); render()};
 $("dirA").onclick = () => setDir("A");
 $("dirB").onclick = () => setDir("B");
+
+/* Byt rutt: uppdatera knapptexter och hämta prognoser för den nya rutten */
+const NAMES = {lidkoping:"Vällingby – Lidköping (E18/E20)", sundsvall:"Vällingby – Sundsvall (E4)"};
+$("routeSel").innerHTML = Object.keys(ROUTES).map(k => `<option value="${k}">${NAMES[k]}</option>`).join("");
+const setRoute = r => {
+  if(!ROUTES[r]) r = "lidkoping";
+  state.route = r; store.set("route", r); $("routeSel").value = r;
+  ROUTE = ROUTES[r]; TOTAL = ROUTE[ROUTE.length-1].min;
+  const a = ROUTE[0].name, b = ROUTE[ROUTE.length-1].name;
+  $("dirA").textContent = `${a} → ${b}`; $("dirB").textContent = `${b} → ${a}`;
+  load();
+};
+$("routeSel").onchange = e => setRoute(e.target.value);
 setDir(state.dir);
-load();
+setRoute(state.route);
 }
 </script>
 </body>
